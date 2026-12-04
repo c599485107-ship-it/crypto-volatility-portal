@@ -12,6 +12,31 @@
 2. 点击代码格左侧 **▶** 运行；
 3. 点击输出栏生成的网址即可打开实时门户。
 
+### 或者新建空白 Colab 直接粘贴运行以下代码：
+
+```python
+# 1. 从你的 GitHub 拉取最新代码和 cache.db
+!rm -rf crypto-volatility-portal
+!git clone https://github.com/c599485107-ship-it/crypto-volatility-portal.git
+%cd crypto-volatility-portal
+
+# 2. 后台启动 8765 端口服务
+import subprocess, time
+from google.colab.output import eval_js
+
+proc = subprocess.Popen(
+    ["python3", "server.py"],
+    stdout=open("server.log", "w"),
+    stderr=subprocess.STDOUT,
+)
+time.sleep(2)
+
+# 3. 生成 Colab 可直接点击的预览网址
+url = eval_js("google.colab.kernel.proxyPort(8765)")
+print("✅ 启动成功！点击下面链接打开门户：")
+print(url)
+```
+
 ---
 
 ## 本地运行（Windows）
