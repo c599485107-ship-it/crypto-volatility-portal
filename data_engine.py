@@ -67,13 +67,23 @@ def _fetch_binance_klines(
     sym = normalize_symbol(symbol, "binance")
     all_rows: List[Dict[str, Any]] = []
     cur_start = start_ms
+    hosts = ["https://api.binance.com", "https://data-api.binance.vision"]
 
     while cur_start < end_ms:
-        url = (
-            f"https://api.binance.com/api/v3/klines"
-            f"?symbol={sym}&interval={interval}&startTime={cur_start}&endTime={end_ms}&limit={limit}"
-        )
-        raw = _http_get_json(url)
+        raw = None
+        last_err: Optional[Exception] = None
+        for host in hosts:
+            url = (
+                f"{host}/api/v3/klines"
+                f"?symbol={sym}&interval={interval}&startTime={cur_start}&endTime={end_ms}&limit={limit}"
+            )
+            try:
+                raw = _http_get_json(url)
+                break
+            except Exception as exc:
+                last_err = exc
+        if raw is None:
+            raise last_err if last_err else RuntimeError("Binance klines fetch failed")
         if not raw:
             break
         for k in raw:
@@ -140,14 +150,16 @@ def get_klines_cached(
     today_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     ttl = 120 if end_date >= today_utc else 86400 * 30
 
-    if not force_refresh:
-        with sqlite3.connect(DB_PATH) as conn:
-            row = conn.execute(
-                "SELECT payload, updated_at FROM kline_cache WHERE source=? AND symbol=? AND interval=? AND date_key=?",
-                (source, sym, interval, date_key),
-            ).fetchone()
-            if row and (now_ts - row[1]) < ttl:
-                return json.loads(row[0])
+    stale_payload: Optional[str] = None
+    with sqlite3.connect(DB_PATH) as conn:
+        row = conn.execute(
+            "SELECT payload, updated_at FROM kline_cache WHERE source=? AND symbol=? AND interval=? AND date_key=?",
+            (source, sym, interval, date_key),
+        ).fetchone()
+        if row:
+            stale_payload = row[0]
+            if not force_refresh and (now_ts - row[1]) < ttl:
+                return json.loads(stale_payload)
 
     dt_start = datetime.datetime.strptime(start_date, "%Y-%m-%d").replace(
         tzinfo=datetime.timezone.utc
@@ -165,9 +177,14 @@ def get_klines_cached(
         else:
             data = _fetch_binance_klines(sym, interval, start_ms, end_ms)
     except Exception:
-        if source != "bybit":
-            data = _fetch_bybit_klines(sym, interval, start_ms, end_ms)
-        else:
+        try:
+            if source != "bybit":
+                data = _fetch_bybit_klines(sym, interval, start_ms, end_ms)
+            else:
+                raise
+        except Exception:
+            if stale_payload is not None:
+                return json.loads(stale_payload)
             raise
 
     if data:
